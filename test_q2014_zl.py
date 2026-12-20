@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from Q2014_ZL import (
-    build_figure, export_csv, format_chart_title, parse_display_ranges,
+    build_figure, export_csv, format_chart_title, parse_display_ranges, parse_y_ranges,
     read_tlog, select_last_points,
 )
 
@@ -79,6 +79,34 @@ class DisplayRangeTests(unittest.TestCase):
         self.assertEqual(len(fig.axes), 1)
         self.assertLess(fig.axes[0].get_xlim()[0], 0)
         self.assertGreater(fig.axes[0].get_xlim()[1], 1)
+
+
+class YRangeTests(unittest.TestCase):
+    def test_optional_per_signal_limits(self):
+        self.assertEqual(
+            parse_y_ranges({'Pfwd': (' ', ''), 'RL': (' -10 ', '2.5')}),
+            {'RL': (-10, 2.5)},
+        )
+
+    def test_invalid_limits(self):
+        for pair in [('1', ''), ('', '1'), ('x', '2'), ('2', '2'),
+                     ('3', '2'), ('nan', '2'), ('0', 'inf')]:
+            with self.subTest(pair=pair), self.assertRaisesRegex(ValueError, 'RL'):
+                parse_y_ranges({'RL': pair})
+
+    def test_limits_apply_per_signal_across_time_ranges(self):
+        rows = [
+            {'time_s': 100, 'Pfwd': 30, 'RL': -20, 'XL': 5},
+            {'time_s': 160, 'Pfwd': 40, 'RL': 20, 'XL': 15},
+        ]
+        fig = build_figure(rows, rows, ['Pfwd', 'RL', 'XL'], 'Test',
+                           [(0, 1), (1, 2)], {'Pfwd': (0, 50), 'RL': (-10, 10)})
+        self.assertEqual([ax.get_ylim() for ax in fig.axes[:4]],
+                         [(0, 50), (0, 50), (-10, 10), (-10, 10)])
+        self.assertLess(fig.axes[4].get_ylim()[0], 5)
+        self.assertGreater(fig.axes[4].get_ylim()[1], 15)
+        self.assertEqual(fig.axes[4].get_ylim(), fig.axes[5].get_ylim())
+        self.assertEqual(rows[0]['RL'], -20)
 
 
 if __name__ == '__main__':

@@ -89,13 +89,30 @@ def parse_display_ranges(entries):
     return ranges
 
 
+def parse_y_ranges(entries):
+    """Parse optional per-signal minimum/maximum pairs."""
+    ranges = {}
+    for key, (min_text, max_text) in entries.items():
+        min_text, max_text = min_text.strip(), max_text.strip()
+        if not min_text and not max_text:
+            continue
+        try:
+            minimum, maximum = float(min_text), float(max_text)
+        except ValueError:
+            raise ValueError(f'{FIELDS[key][1]}: enter both minimum and maximum as numbers.') from None
+        if not (math.isfinite(minimum) and math.isfinite(maximum) and minimum < maximum):
+            raise ValueError(f'{FIELDS[key][1]}: limits must be finite and minimum must be less than maximum.')
+        ranges[key] = (minimum, maximum)
+    return ranges
+
+
 def format_chart_title(path, custom_title):
     filename = Path(path).name
     custom_title = custom_title.strip()
     return f'{filename} - {custom_title}' if custom_title else filename
 
 
-def build_figure(rows, selected, keys, title, display_ranges=None):
+def build_figure(rows, selected, keys, title, display_ranges=None, y_ranges=None):
     from matplotlib.figure import Figure
     if not keys: raise ValueError('Select at least one signal.')
     ranges = display_ranges or [None]
@@ -110,6 +127,8 @@ def build_figure(rows, selected, keys, title, display_ranges=None):
             ax.set_facecolor('#15233a')
             ax.scatter(x, [r[key] for r in selected], s=14, color=color, alpha=.90,
                        edgecolors='none')
+            if y_ranges and key in y_ranges:
+                ax.set_ylim(*y_ranges[key])
             if time_range is not None:
                 ax.set_xlim(*time_range)
                 if row_index == 0:
@@ -177,6 +196,7 @@ def launch_gui():
     gap_var = tk.StringVar(value='0.5')
     range_vars = [(tk.StringVar(), tk.StringVar()) for _ in range(3)]
     selected_vars = {key: tk.BooleanVar(value=key in DEFAULT) for key in FIELDS}
+    y_range_vars = {key: (tk.StringVar(), tk.StringVar()) for key in FIELDS}
 
     def section(text):
         tk.Label(side, text=text, bg=PANEL, fg='#67e8f9', font=('Segoe UI', 11, 'bold')).pack(anchor='w', padx=15, pady=(16, 7))
@@ -200,6 +220,14 @@ def launch_gui():
         if not keys:
             status.set('Select at least one signal to plot.')
             return
+        try:
+            y_ranges = parse_y_ranges({
+                key: (y_range_vars[key][0].get(), y_range_vars[key][1].get())
+                for key in keys
+            })
+        except ValueError as exc:
+            messagebox.showerror('Invalid Y-axis range', str(exc))
+            return
         selected = select_last_points(app['rows'], pwr, gap)
         app['selected'] = selected
         if not selected:
@@ -212,7 +240,7 @@ def launch_gui():
             app['toolbar'].destroy()
             app['canvas'] = None
         title = format_chart_title(app['path'], title_var.get())
-        fig = build_figure(app['rows'], selected, keys, title, display_ranges)
+        fig = build_figure(app['rows'], selected, keys, title, display_ranges, y_ranges)
         app['fig'] = fig
         placeholder.pack_forget()
         canvas = FigureCanvasTkAgg(fig, master=plot_area)
@@ -290,8 +318,31 @@ def launch_gui():
         range_row.pack(anchor='w', padx=15)
         ttk.Entry(range_row, textvariable=start_var, style='Dark.TEntry', width=10).pack(side='left')
         ttk.Entry(range_row, textvariable=end_var, style='Dark.TEntry', width=10).pack(side='left', padx=(6, 0))
-    ttk.Button(side, text='↻  Recalculate & Plot', style='Accent.TButton', command=update_plot).pack(fill='x', padx=15, pady=(3, 9))
-    section('05  EXPORT')
+    section('05  Y-AXIS RANGE')
+    tk.Label(side, text='Set limits per signal; leave both blank for auto.',
+             bg=PANEL, fg=MUTED, wraplength=220, justify='left').pack(anchor='w', padx=15)
+    signal_names = {label: key for key, (_, label, _) in FIELDS.items()}
+    y_signal = tk.StringVar(value=FIELDS[DEFAULT[0]][1])
+    signal_select = ttk.Combobox(side, textvariable=y_signal, values=list(signal_names),
+                                 state='readonly', width=24)
+    signal_select.pack(anchor='w', padx=15, pady=(6, 3))
+    tk.Label(side, text='Minimum / maximum', bg=PANEL, fg=MUTED).pack(anchor='w', padx=15)
+    y_range_row = tk.Frame(side, bg=PANEL)
+    y_range_row.pack(anchor='w', padx=15)
+    y_min_entry = ttk.Entry(y_range_row, style='Dark.TEntry', width=10)
+    y_min_entry.pack(side='left')
+    y_max_entry = ttk.Entry(y_range_row, style='Dark.TEntry', width=10)
+    y_max_entry.pack(side='left', padx=(6, 0))
+
+    def select_y_signal(*_):
+        minimum, maximum = y_range_vars[signal_names[y_signal.get()]]
+        y_min_entry.configure(textvariable=minimum)
+        y_max_entry.configure(textvariable=maximum)
+
+    signal_select.bind('<<ComboboxSelected>>', select_y_signal)
+    select_y_signal()
+    ttk.Button(side, text='↻  Recalculate & Plot', style='Accent.TButton', command=update_plot).pack(fill='x', padx=15, pady=(9, 9))
+    section('06  EXPORT')
     ttk.Button(side, text='Save chart (PNG)', style='Tool.TButton', command=export_image).pack(fill='x', padx=15, pady=3)
     ttk.Button(side, text='Save selected data (CSV)', style='Tool.TButton', command=export_data).pack(fill='x', padx=15, pady=3)
     tk.Label(root, textvariable=status, bg=BG, fg='#67e8f9', anchor='w',
